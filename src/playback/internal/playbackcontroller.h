@@ -206,9 +206,13 @@ private:
 
     void addLoopBoundaryToTick(LoopBoundaryType type, int tick);
     void updateLoop();
+    void resetLoopPlayback();
 
     void enableLoop();
     void disableLoop();
+
+    muse::audio::secs_t effectiveEndPlayTime() const;
+    void updatePlayerDuration();
 
     project::IProjectAudioSettingsPtr audioSettings() const;
 
@@ -276,6 +280,7 @@ private:
 
     muse::midi::tick_t m_currentTick = 0;
     notation::Tempo m_currentTempo;
+    std::optional<muse::audio::secs_t> m_loopEndSecs;
 
     muse::async::Channel<muse::audio::TrackId> m_trackAdded;
     muse::async::Channel<muse::audio::TrackId> m_trackRemoved;

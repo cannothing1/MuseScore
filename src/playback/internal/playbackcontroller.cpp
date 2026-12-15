@@ -666,7 +666,7 @@ void PlaybackController::onSelectionChanged()
         return;
     }
 
-    m_player->resetLoop();
+    resetLoopPlayback();
 
     seekRangeSelection();
     updateSoloMuteStates();
@@ -709,8 +709,8 @@ muse::Ret PlaybackController::play(bool showErrors)
         notationPlayback()->sendEventsForChangedTracks();
 
         secs_t pos = currentPlayer()->playbackPosition();
-        secs_t endSecs = totalPlayTime();
-        if (pos == endSecs) {
+        secs_t endSecs = effectiveEndPlayTime();
+        if (pos >= endSecs) {
             secs_t startSecs = playbackStartSecs();
             seek(startSecs);
         }
@@ -1108,9 +1108,27 @@ void PlaybackController::updateLoop()
 
     secs_t fromSecs = playedTickToSecs(playbackTickFrom.val);
     secs_t toSecs = playedTickToSecs(playbackTickTo.val);
-    currentPlayer()->setLoop(fromSecs, toSecs);
+
+    // Replace infinite looping with a single pass ending at loopOut.
+    currentPlayer()->resetLoop();
+    if (fromSecs < toSecs) {
+        m_loopEndSecs = toSecs;
+    } else {
+        m_loopEndSecs.reset();
+    }
+    updatePlayerDuration();
 
     enableLoop();
+}
+
+void PlaybackController::resetLoopPlayback()
+{
+    if (currentPlayer()) {
+        currentPlayer()->resetLoop();
+    }
+
+    m_loopEndSecs.reset();
+    updatePlayerDuration();
 }
 
 void PlaybackController::enableLoop()
@@ -1126,7 +1144,7 @@ void PlaybackController::disableLoop()
         return;
     }
 
-    currentPlayer()->resetLoop();
+    resetLoopPlayback();
     notationPlayback()->setLoopBoundariesEnabled(false);
 }
 
@@ -1146,6 +1164,7 @@ void PlaybackController::resetPlayback()
 
     m_player = nullptr;
     m_currentTick = 0;
+    m_loopEndSecs.reset();
 
     if (player) {
         player->playbackPositionChanged().disconnect(this);
@@ -1858,7 +1877,7 @@ void PlaybackController::setupPlayer()
 
         updateCurrentTempo();
 
-        secs_t endSecs = totalPlayTime();
+        secs_t endSecs = effectiveEndPlayTime();
         if (pos + muse::msecs_to_secs(1) >= endSecs) {
             doStop();
         }
@@ -1868,10 +1887,10 @@ void PlaybackController::setupPlayer()
         onPlaybackStatusChanged();
     });
 
-    currentPlayer()->setDuration(notationPlayback()->totalPlayTime());
+    updatePlayerDuration();
 
-    notationPlayback()->totalPlayTimeChanged().onReceive(this, [this](const audio::secs_t totalPlaybackTime) {
-        currentPlayer()->setDuration(totalPlaybackTime);
+    notationPlayback()->totalPlayTimeChanged().onReceive(this, [this](const audio::secs_t) {
+        updatePlayerDuration();
         m_totalPlayTimeChanged.notify();
     });
 }
@@ -2160,6 +2179,7 @@ void PlaybackController::setIsExportingAudio(bool exporting)
     }
 
     m_isExportingAudio = exporting;
+    updatePlayerDuration();
     updateSoloMuteStates();
 
     if (exporting && notationPlayback()) {
@@ -2185,4 +2205,22 @@ muse::Progress PlaybackController::onlineSoundsProcessingProgress() const
 muse::audio::secs_t PlaybackController::playedTickToSecs(int tick) const
 {
     return secs_t(notationPlayback()->playedTickToSec(tick));
+}
+
+muse::audio::secs_t PlaybackController::effectiveEndPlayTime() const
+{
+    secs_t endSecs = totalPlayTime();
+    if (m_loopEndSecs.has_value()) {
+        endSecs = std::min(endSecs, *m_loopEndSecs);
+    }
+    return endSecs;
+}
+
+void PlaybackController::updatePlayerDuration()
+{
+    if (!currentPlayer()) {
+        return;
+    }
+
+    currentPlayer()->setDuration(m_isExportingAudio ? totalPlayTime() : effectiveEndPlayTime());
 }
